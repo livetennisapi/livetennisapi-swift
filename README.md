@@ -24,7 +24,7 @@ Challenger, ITF and juniors.
 Add to your `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/livetennisapi/livetennisapi-swift.git", from: "1.2.2")
+.package(url: "https://github.com/livetennisapi/livetennisapi-swift.git", from: "1.2.3")
 ```
 
 **Zero dependencies.** `URLSession` + `Codable` only (with `FoundationNetworking`
@@ -57,7 +57,7 @@ Access is tiered (FREE / BASIC / PRO / ULTRA). A call above your tier throws
 |---|---|---|
 | `health()` | `/health` | none (no key) |
 | `listMatches(…)` | `/matches` | FREE (`status: .completed` needs BASIC) |
-| `getMatch(_:)` | `/matches/{id}` | FREE (+`market` PRO, +`analysis` ULTRA) |
+| `getMatch(_:)` | `/matches/{id}` | FREE (+`market` ULTRA¹, +`analysis` ULTRA) |
 | `getMatchScore(_:)` | `/matches/{id}/score` | FREE (ULTRA adds model fields) |
 | `searchPlayers(…)` / `getPlayer(_:)` | `/players`, `/players/{id}` | FREE |
 | `listFixtures(…)` | `/fixtures` | FREE |
@@ -69,12 +69,12 @@ Access is tiered (FREE / BASIC / PRO / ULTRA). A call above your tier throws
 | `listArchiveMatches(…)` / `getArchiveMatch(_:)` | `/history/archive/matches` | BASIC |
 | `listArchivePlayers(…)` | `/history/archive/players` | BASIC |
 | `getArchiveCareer(name:)` | `/history/archive/career` | BASIC |
-| `listMatchEvents(…)` | `/matches/{id}/events` | PRO |
-| `listMarkets(…)` / `getMarketPrices(…)` | `/markets`, `/markets/{id}/prices` | PRO |
-| `getMatchPrices(matchId:…)` | `/matches/{id}/prices` | PRO |
-| `listRankings(…)` | `/rankings` | PRO listing · ULTRA per-player |
-| `listHistoryPackages(kind:year:)` | `/history/packages` | PRO (`.rankings`/`.rally` ULTRA; `.archive` = tape) |
-| `getHistoryPackage(period:…)` / `downloadHistoryPackage(…)` | `/history/packages/{period}` | PRO (`.rankings`/`.rally` ULTRA; `.archive` = tape) |
+| `listMatchEvents(…)` | `/matches/{id}/events` | ULTRA¹ |
+| `listMarkets(…)` / `getMarketPrices(…)` | `/markets`, `/markets/{id}/prices` | ULTRA¹ |
+| `getMatchPrices(matchId:…)` | `/matches/{id}/prices` | ULTRA¹ |
+| `listRankings(…)` | `/rankings` | ULTRA¹ (listing and per-player) |
+| `listHistoryPackages(kind:year:)` | `/history/packages` | ULTRA¹ (every kind) |
+| `getHistoryPackage(period:…)` / `downloadHistoryPackage(…)` | `/history/packages/{period}` | ULTRA¹ (every kind) |
 | `getMatchAnalysis(_:)` | `/matches/{id}/analysis` | ULTRA |
 | `getMatchStatistics(_:)` | `/matches/{id}/statistics` | ULTRA |
 | `listRallyMatches(…)` / `getRallyMatch(_:…)` | `/rally/matches` | ULTRA |
@@ -82,6 +82,8 @@ Access is tiered (FREE / BASIC / PRO / ULTRA). A call above your tier throws
 | `getChartingPlayer(name:gender:)` / `getChartingMatch(_:)` | `/charting/*` | ULTRA |
 | `getWsToken()` | `/ws-token` | ULTRA |
 | `createWebhook(…)` / `listWebhooks()` / `deleteWebhook(_:)` | `/webhooks`, `/webhooks/{id}` | ULTRA, direct keys only |
+
+¹ A Pro subscription that was active when the change took effect on 30 December 2026 keeps these while it runs.
 
 The history surface is also unlocked by the History plans — see
 [products](https://livetennisapi.com/products).
@@ -106,8 +108,9 @@ registration throws `conflict`, code `webhook_limit`), and the signing
 | ULTRA | 600 | 500,000 | $99.99/mo |
 
 At 100/day, a free key supports polling roughly every 15 minutes — poll no
-faster. For an always-on dashboard, BASIC is the recommended floor. Watch your
-budget with the `onRateLimit:` callback (the `X-RateLimit-*` headers arrive on
+faster. Faster polling needs a paid plan. Live scores pushed to a site or app
+are an ULTRA use. PRO is the BASIC data with 10,000 calls a day and 300 a
+minute. Watch your budget with the `onRateLimit:` callback (the `X-RateLimit-*` headers arrive on
 every response), and on a daily-cap 429 read `error.resetsAt` — the reset is an
 absolute instant, not a fixed UTC hour.
 
@@ -123,7 +126,10 @@ scheme. If an intermediary strips `Authorization` headers, switch to the
 
 Every failure is one `LiveTennisApiError` enum, distinguishable by case. A 403
 is not an auth problem — the key works, the plan is too low — and the client
-names the tier that fixes it:
+names the tier that fixes it. The API names that tier in the 403 body's
+`upgrade_tier` field, and `error.upgradeTier` carries it. When the body names
+none, `requiredTier` falls back to the endpoint, and the message asks for a
+higher plan:
 
 ```swift
 do {

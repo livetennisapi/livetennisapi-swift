@@ -4,6 +4,27 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org).
 
+## [1.2.3] - 2026-12-30
+
+### Added
+- `LiveTennisApiError.upgradeTier`: the plan the API names in the 403 body's
+  `upgrade_tier` field, upper-cased, or `nil`.
+
+### Changed
+- Match events, market prices, the rankings listing, player statistics and
+  bulk history packages moved from PRO to ULTRA on 30 December 2026. The path
+  table behind `requiredTier` now names ULTRA for them, in both `/rankings`
+  modes and for every package kind. A Pro subscription that was active when the
+  change took effect keeps these while it runs.
+- PRO is the BASIC data with 10,000 calls a day and 300 a minute. The README
+  and doc comments say so.
+- `requiredTier` takes the plan the API names in `upgrade_tier` first. The
+  path table is the fallback.
+- The 403 message names a plan only when the API named it. Otherwise it asks
+  for a higher plan.
+- The README no longer suggests BASIC for an always-on dashboard. Live scores
+  pushed to a site or app are an ULTRA use.
+
 ## [1.2.2] - 2026-12-11
 
 ### Changed

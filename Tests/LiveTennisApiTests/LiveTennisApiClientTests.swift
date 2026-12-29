@@ -198,7 +198,7 @@ final class LiveTennisApiClientTests: XCTestCase {
 
     // MARK: - Error taxonomy
 
-    func testAnalysisBelowUltraIsUpgradeRequiredWithTheTierNamed() async throws {
+    func testAnalysisBelowUltraIsUpgradeRequiredWithTheTierInferred() async throws {
         respond(status: 403, body: fixture("error-403-analysis"))
 
         do {
@@ -211,18 +211,117 @@ final class LiveTennisApiClientTests: XCTestCase {
             XCTAssertEqual(tier, .ultra)
             XCTAssertEqual(info.code, "upgrade_required")
             XCTAssertEqual(info.status, 403)
-            XCTAssertTrue(error.description.contains("requires the ULTRA tier"))
+            // The recorded body names no plan, so the message does not either.
+            XCTAssertNil(error.upgradeTier)
+            XCTAssertTrue(error.description.hasSuffix(
+                ": this endpoint requires a higher plan. See https://livetennisapi.com/#pricing"))
+            XCTAssertFalse(error.description.contains("ULTRA"))
         }
     }
 
-    func testEventsBelowProNamesTheProTier() async throws {
+    func testEventsBelowUltraFallBackToTheUltraTier() async throws {
         respond(status: 403, body: Data("{\"error\":\"upgrade_required\"}".utf8))
 
         do {
             _ = try await makeClient().listMatchEvents(matchId: 1)
             XCTFail("expected upgradeRequired")
         } catch LiveTennisApiError.upgradeRequired(_, let tier) {
-            XCTAssertEqual(tier, .pro)
+            XCTAssertEqual(tier, .ultra)
+        }
+    }
+
+    /// Calls `call` against a 403 with `body` and returns the error.
+    func refused(
+        _ body: String, _ call: (LiveTennisApiClient) async throws -> Void
+    ) async -> LiveTennisApiError? {
+        respond(status: 403, body: Data(body.utf8))
+        do {
+            try await call(makeClient())
+            XCTFail("expected upgradeRequired")
+        } catch let error as LiveTennisApiError {
+            return error
+        } catch {
+            XCTFail("unexpected error \(error)")
+        }
+        return nil
+    }
+
+    let ultraMessage = ": this endpoint requires the ULTRA tier. See https://livetennisapi.com/#pricing"
+    let higherMessage = ": this endpoint requires a higher plan. See https://livetennisapi.com/#pricing"
+
+    func testABodyNamingUltraGivesAMessageNamingUltra() async throws {
+        let error = await refused(#"{"error":"upgrade_required","upgrade_tier":"ultra"}"#) {
+            _ = try await $0.listMatchEvents(matchId: 1)
+        }
+        guard case .upgradeRequired(_, let tier)? = error else {
+            return XCTFail("expected upgradeRequired, got \(String(describing: error))")
+        }
+        XCTAssertEqual(tier, .ultra)
+        XCTAssertEqual(error?.upgradeTier, .ultra)
+        XCTAssertTrue(error?.description.hasSuffix(ultraMessage) ?? false, "\(String(describing: error))")
+    }
+
+    func testTheFullRefusalBodyNamesUltra() async throws {
+        // The whole body the API sends a direct key.
+        let body = #"{"error":"upgrade_required","detail":"match events are on the ULTRA tier","#
+            + #""capability":"events","docs":"https://docs.livetennisapi.com","upgrade_channel":"direct","#
+            + #""upgrade_url":"https://livetennisapi.com/subscribe/upgrade","upgrade_tier":"ultra","#
+            + #""upgrade_price_usd_month":99.99}"#
+        let error = await refused(body) { _ = try await $0.listMarkets(matchId: 1) }
+        XCTAssertEqual(error?.upgradeTier, .ultra)
+        XCTAssertTrue(error?.description.hasSuffix(ultraMessage) ?? false)
+    }
+
+    func testTheUpgradeTierIsTrimmedAndReadInAnyCase() async throws {
+        let error = await refused(#"{"error":"upgrade_required","upgrade_tier":"  Ultra "}"#) {
+            _ = try await $0.getMarketPrices(matchId: 1)
+        }
+        XCTAssertEqual(error?.upgradeTier, .ultra)
+        XCTAssertTrue(error?.description.hasSuffix(ultraMessage) ?? false)
+    }
+
+    func testTheBodyWinsOverThePathTable() async throws {
+        // /matches has no table entry, so only the body can name BASIC here.
+        let error = await refused(#"{"error":"upgrade_required","upgrade_tier":"basic"}"#) {
+            _ = try await $0.listMatches(status: .completed)
+        }
+        guard case .upgradeRequired(_, let tier)? = error else {
+            return XCTFail("expected upgradeRequired")
+        }
+        XCTAssertEqual(tier, .basic)
+        XCTAssertTrue(error?.description.hasSuffix(
+            ": this endpoint requires the BASIC tier. See https://livetennisapi.com/#pricing") ?? false)
+    }
+
+    func testABodyNamingNoPlanAsksForAHigherPlan() async throws {
+        for body in [
+            #"{"error":"upgrade_required"}"#,
+            #"{"error":"upgrade_required","upgrade_tier":"gold"}"#,
+            #"{"error":"upgrade_required","upgrade_tier":4}"#,
+            #"{"error":"upgrade_required","upgrade_tier":null}"#,
+        ] {
+            let error = await refused(body) { _ = try await $0.listMatchEvents(matchId: 1) }
+            guard case .upgradeRequired(_, let tier)? = error else {
+                return XCTFail("expected upgradeRequired for \(body)")
+            }
+            XCTAssertEqual(tier, .ultra, "the path table, as the last fallback, for \(body)")
+            XCTAssertNil(error?.upgradeTier, body)
+            XCTAssertTrue(error?.description.hasSuffix(higherMessage) ?? false, body)
+            XCTAssertFalse(error?.description.contains("ULTRA") ?? true, body)
+        }
+    }
+
+    func testARateLimitBodyWithUpgradeTierIsNotATierWall() async throws {
+        respond(status: 429, body: Data(#"{"error":"rate_limited","upgrade_tier":"pro"}"#.utf8))
+        do {
+            _ = try await makeClient().listMatches()
+            XCTFail("expected rateLimited")
+        } catch let error as LiveTennisApiError {
+            guard case .rateLimited = error else {
+                return XCTFail("expected rateLimited, got \(error)")
+            }
+            XCTAssertNil(error.upgradeTier)
+            XCTAssertFalse(error.description.contains("#pricing"))
         }
     }
 
@@ -405,24 +504,20 @@ final class LiveTennisApiClientTests: XCTestCase {
         XCTAssertEqual(requiredTier(forPath: "/charting/players"), .ultra)
         XCTAssertEqual(requiredTier(forPath: "/ws-token"), .ultra)
         XCTAssertEqual(requiredTier(forPath: "/webhooks"), .ultra)
-        XCTAssertEqual(requiredTier(forPath: "/matches/1/events"), .pro)
-        XCTAssertEqual(requiredTier(forPath: "/markets"), .pro)
-        XCTAssertEqual(requiredTier(forPath: "/matches/1/prices"), .pro)
+        XCTAssertEqual(requiredTier(forPath: "/matches/1/events"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/markets"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/markets/1/prices"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/matches/1/prices"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/players/1/stats"), .ultra)
         XCTAssertEqual(requiredTier(forPath: "/h2h"), .basic)
         XCTAssertEqual(requiredTier(forPath: "/history/matches"), .basic)
         XCTAssertEqual(requiredTier(forPath: "/history/archive/matches"), .basic)
         XCTAssertNil(requiredTier(forPath: "/matches"))
-        // The two mode-dependent endpoints read the query.
-        XCTAssertEqual(requiredTier(forPath: "/rankings"), .pro)
-        XCTAssertEqual(requiredTier(forPath: "/rankings", query: [("player", "1")]), .ultra)
-        XCTAssertEqual(requiredTier(forPath: "/history/packages"), .pro)
-        XCTAssertEqual(
-            requiredTier(forPath: "/history/packages", query: [("kind", "rankings")]), .ultra)
-        XCTAssertEqual(
-            requiredTier(forPath: "/history/packages", query: [("kind", "rally")]), .ultra)
-        // The archive kind rides the tape entitlement, not ULTRA.
-        XCTAssertEqual(
-            requiredTier(forPath: "/history/packages", query: [("kind", "archive")]), .pro)
+        // Both rankings modes and every package kind are ULTRA, and the
+        // package marker wins over the BASIC /history catch-all.
+        XCTAssertEqual(requiredTier(forPath: "/rankings"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/history/packages"), .ultra)
+        XCTAssertEqual(requiredTier(forPath: "/history/packages/2026-07"), .ultra)
     }
 
     func testTiersAreOrdered() {
@@ -723,14 +818,14 @@ final class LiveTennisApiClientTests: XCTestCase {
         XCTAssertEqual(page.meta?.coverage?.oldestAvailable?["atp"], "1973-08-23")
     }
 
-    func testRankingsTierDependsOnTheMode() async throws {
+    func testRankingsAreUltraInBothModes() async throws {
         respond(status: 403, body: Data("{\"error\":\"upgrade_required\"}".utf8))
 
         do {
             _ = try await makeClient().listRankings(systems: [.atp])
             XCTFail("expected upgradeRequired")
         } catch LiveTennisApiError.upgradeRequired(_, let tier) {
-            XCTAssertEqual(tier, .pro, "the listing mode is PRO")
+            XCTAssertEqual(tier, .ultra, "the listing mode is ULTRA")
         }
 
         do {

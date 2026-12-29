@@ -351,8 +351,8 @@ public struct Players: Decodable, Sendable {
 
 /// A tennis match.
 ///
-/// ``market`` is embedded from PRO and ``analysis`` from ULTRA on
-/// ``LiveTennisApiClient/getMatch(_:)``. Below those tiers the API omits them
+/// ``market`` and ``analysis`` are embedded from ULTRA on
+/// ``LiveTennisApiClient/getMatch(_:)``. Below that tier the API omits them
 /// entirely, so `nil` means "not entitled or not available" and never "no
 /// market exists".
 public struct Match: Decodable, Sendable {
@@ -424,7 +424,7 @@ public struct Match: Decodable, Sendable {
     /// since 2026-09-02). Same role for `/markets/{id}/prices`
     /// (`404 no_market`). `nil` only against an older server.
     public let hasMarket: Bool?
-    /// The match-winner market, embedded at PRO and above.
+    /// The match-winner market, embedded at ULTRA.
     public let market: Market?
     /// The model analysis, embedded at ULTRA.
     public let analysis: Analysis?
@@ -469,7 +469,7 @@ public struct Match: Decodable, Sendable {
     }
 }
 
-/// One price tick on a match-winner market. PRO and above.
+/// One price tick on a match-winner market. ULTRA.
 public struct Price: Decodable, Sendable {
     /// 1 for player 1's outcome, 2 for player 2's.
     public let side: Int?
@@ -485,7 +485,7 @@ public struct Price: Decodable, Sendable {
     public let timestamp: String?
 }
 
-/// A match-winner market. PRO and above.
+/// A match-winner market. ULTRA.
 public struct Market: Decodable, Sendable {
     /// The market's identifier.
     public let id: Int64
@@ -594,7 +594,7 @@ public struct Profile: Decodable, Sendable {
     }
 }
 
-/// Something that happened in a match. PRO and above.
+/// Something that happened in a match. ULTRA.
 public struct MatchEvent: Decodable, Sendable {
     /// The kind of event.
     public let type: EventType
