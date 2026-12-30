@@ -13,12 +13,14 @@ public enum Tier: String, Sendable, Comparable, CaseIterable {
     /// Adds historical results: completed matches, the per-match tape, the
     /// deep results archive (1968–2022) and head-to-head.
     case basic = "BASIC"
-    /// Adds match events, market prices, the rankings listing and the bulk
-    /// history packages.
+    /// The BASIC data with 10,000 calls a day and 300 a minute.
     case pro = "PRO"
-    /// Adds model analysis, live model fields, in-play statistics, rally and
-    /// charting data, per-player rankings, webhooks and the WebSocket push
-    /// feed.
+    /// Adds match events, market prices, the rankings listing, player
+    /// statistics and the bulk history packages, since 30 December 2026. A Pro
+    /// subscription that was active when the change took effect keeps these
+    /// while it runs. Also adds model
+    /// analysis, live model fields, in-play statistics, rally and charting
+    /// data, per-player rankings, webhooks and the WebSocket push feed.
     case ultra = "ULTRA"
 
     /// Tiers are ordered cheapest first, so `tier >= .pro` reads naturally.
@@ -31,25 +33,14 @@ public enum Tier: String, Sendable, Comparable, CaseIterable {
 /// Named in 403 messages so the fix is one click away.
 let pricingURL = "https://livetennisapi.com/#pricing"
 
-/// The lowest tier that unlocks an endpoint, inferred from the path (and,
-/// for the two mode-dependent endpoints, the query).
+/// The lowest tier that unlocks an endpoint, inferred from the path.
 ///
-/// The API answers a tier wall with a bare `{"error":"upgrade_required"}` and
-/// does not say which tier is needed, so the client infers it from the
-/// endpoint it called. First match wins; the more specific markers sit above
-/// the `/history` catch-all. Aligned with the other official clients.
-func requiredTier(forPath path: String, query: [(String, String?)] = []) -> Tier? {
-    // /rankings: the rank-ordered listing is PRO; per-player as-of records
-    // (any `player` id present) are ULTRA.
-    if path.contains("/rankings") {
-        return query.contains { $0.0 == "player" } ? .ultra : .pro
-    }
-    // /history/packages: tape packages are PRO, and the archive kind rides
-    // the same entitlement; rankings and rally packages are ULTRA.
-    if path.contains("/history/packages") {
-        return query.contains { $0.0 == "kind" && ($0.1 == "rankings" || $0.1 == "rally") }
-            ? .ultra : .pro
-    }
+/// This is the last fallback. The API names the plan in the 403 body's
+/// `upgrade_tier` field, and that answer wins. First match wins here, so the
+/// more specific markers sit above the `/history` catch-all. Both `/rankings`
+/// modes and every package kind are ULTRA. Aligned with the other official
+/// clients.
+func requiredTier(forPath path: String) -> Tier? {
     let requirements: [(marker: String, tier: Tier)] = [
         ("/analysis", .ultra),
         ("/statistics", .ultra),
@@ -57,13 +48,24 @@ func requiredTier(forPath path: String, query: [(String, String?)] = []) -> Tier
         ("/charting", .ultra),
         ("/ws-token", .ultra),
         ("/webhooks", .ultra),
-        ("/events", .pro),
-        ("/markets", .pro),
-        ("/prices", .pro),
+        ("/events", .ultra),
+        ("/markets", .ultra),
+        ("/prices", .ultra),
+        ("/rankings", .ultra),
+        ("/stats", .ultra),
+        ("/packages", .ultra),
         ("/h2h", .basic),
         ("/history", .basic),
     ]
     return requirements.first { path.contains($0.marker) }?.tier
+}
+
+/// The plan a 403 body names in its `upgrade_tier` field, trimmed and
+/// upper-cased. Anything but the four tiers reads as no plan named.
+func namedTier(inBody body: Data) -> Tier? {
+    let parsed = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    guard let raw = parsed?["upgrade_tier"] as? String else { return nil }
+    return Tier(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
 }
 
 /// The rate-limit budget the API reported on a single response.
@@ -159,9 +161,10 @@ public enum LiveTennisApiError: Error, CustomStringConvertible {
 
     /// 403 — the endpoint exists and your key is valid, but your tier does
     /// not unlock it. Treating this as an auth failure is the classic
-    /// mistake: a 403 proves the key works. `requiredTier` is inferred from
-    /// the endpoint (the API's body says only `upgrade_required`); `nil` for
-    /// an endpoint on the FREE floor.
+    /// mistake: a 403 proves the key works. `requiredTier` is the plan the
+    /// API names in the body's `upgrade_tier` field (see ``upgradeTier``).
+    /// When the body names none, it is inferred from the endpoint, and the
+    /// message asks for a higher plan. `nil` for an endpoint on the FREE floor.
     ///
     /// One 403 is NOT a tier problem: webhooks on a RapidAPI-issued key
     /// answer code `direct_key_required` — no upgrade fixes that, only a
@@ -245,6 +248,14 @@ public enum LiveTennisApiError: Error, CustomStringConvertible {
         return parsed?["resets_at"] as? String
     }
 
+    /// For a 403, the plan the API named in the body's `upgrade_tier` field,
+    /// upper-cased. `nil` when the body named none, or named a value that is
+    /// not one of the four tiers, and on every other error.
+    public var upgradeTier: Tier? {
+        guard case .upgradeRequired(let info, _) = self else { return nil }
+        return namedTier(inBody: info.body)
+    }
+
     public var description: String {
         func line(_ info: ApiErrorInfo) -> String {
             "[\(info.status)] \(info.message) (\(info.url))"
@@ -259,8 +270,12 @@ public enum LiveTennisApiError: Error, CustomStringConvertible {
             .conflict(let info), .serverError(let info), .status(let info):
             return line(info)
         case .upgradeRequired(let info, let tier):
-            if let tier {
-                return "\(line(info)) — this endpoint requires the \(tier.rawValue) tier. See \(pricingURL)"
+            // Name a plan only when the API named it.
+            if tier != nil, let named = upgradeTier {
+                return "\(line(info)): this endpoint requires the \(named.rawValue) tier. See \(pricingURL)"
+            }
+            if tier != nil {
+                return "\(line(info)): this endpoint requires a higher plan. See \(pricingURL)"
             }
             return line(info)
         case .rateLimited(let info, let retryAfter):
@@ -286,7 +301,7 @@ public enum LiveTennisApiError: Error, CustomStringConvertible {
     /// text rather than surfacing as "null" — the same rule the rest of the
     /// family applies.
     static func forStatus(
-        _ status: Int, path: String, query: [(String, String?)] = [],
+        _ status: Int, path: String,
         url: String, rateLimit: RateLimit, body: Data
     ) -> LiveTennisApiError {
         let parsed = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
@@ -304,9 +319,10 @@ public enum LiveTennisApiError: Error, CustomStringConvertible {
         case 403:
             // `direct_key_required` (webhooks on a RapidAPI key) is a channel
             // problem, not a tier problem — naming a tier would mislead.
+            // Otherwise the plan the API names wins over the path table.
             let tier =
                 code == "direct_key_required"
-                ? nil : requiredTier(forPath: path, query: query)
+                ? nil : (namedTier(inBody: body) ?? requiredTier(forPath: path))
             return .upgradeRequired(info, requiredTier: tier)
         case 404: return .notFound(info)
         case 409: return .conflict(info)

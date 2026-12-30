@@ -29,7 +29,7 @@ public enum AuthMethod: Sendable {
 ///
 /// Access is tiered (FREE / BASIC / PRO / ULTRA); a call above your tier
 /// throws ``LiveTennisApiError/upgradeRequired(_:requiredTier:)`` naming the
-/// tier that fixes it. Get a free key at
+/// tier that fixes it. The API names that tier in the 403 body. Get a free key at
 /// <https://livetennisapi.com/subscribe/free>.
 public final class LiveTennisApiClient: @unchecked Sendable {
     // @unchecked: every stored property is a `let`, and URLSession is
@@ -75,7 +75,7 @@ public final class LiveTennisApiClient: @unchecked Sendable {
         authMethod: AuthMethod = .bearer,
         timeout: TimeInterval = 30,
         maxRetries: Int = 2,
-        userAgent: String = "livetennisapi-swift/1.2.2",
+        userAgent: String = "livetennisapi-swift/1.2.3",
         session: URLSession? = nil,
         onRateLimit: (@Sendable (RateLimit) -> Void)? = nil
     ) {
@@ -143,8 +143,8 @@ public final class LiveTennisApiClient: @unchecked Sendable {
             ] + repeated("player", ids: players))
     }
 
-    /// One match in full. FREE, with `market` embedded from PRO and
-    /// `analysis` from ULTRA.
+    /// One match in full. FREE, with `market` and `analysis` embedded from
+    /// ULTRA.
     public func getMatch(_ matchId: Int64) async throws -> Match {
         try await get("/matches/\(matchId)")
     }
@@ -158,7 +158,7 @@ public final class LiveTennisApiClient: @unchecked Sendable {
         try await get("/matches/\(matchId)/score")
     }
 
-    /// A match's events, newest first. **PRO** — below that,
+    /// A match's events, newest first. **ULTRA** — below that,
     /// ``LiveTennisApiError/upgradeRequired(_:requiredTier:)``.
     public func listMatchEvents(
         matchId: Int64, limit: Int? = nil, offset: Int? = nil
@@ -193,20 +193,20 @@ public final class LiveTennisApiClient: @unchecked Sendable {
         try await get("/players/\(playerId)")
     }
 
-    /// The match-winner market(s) for a match. **PRO**. The markets carry no
+    /// The match-winner market(s) for a match. **ULTRA**. The markets carry no
     /// price ticks; use ``getMarketPrices(matchId:limit:)`` for those.
     public func listMarkets(matchId: Int64) async throws -> Page<Market> {
         try await get("/markets", query: [("match_id", String(matchId))])
     }
 
     /// A match's market with its recent price ticks per side, newest first.
-    /// **PRO**. The endpoint takes a limit but no offset.
+    /// **ULTRA**. The endpoint takes a limit but no offset.
     public func getMarketPrices(matchId: Int64, limit: Int? = nil) async throws -> Market {
         try await get("/markets/\(matchId)/prices", query: [("limit", clamp(limit))])
     }
 
     /// Bare price ticks of a match's mapped match-winner market, newest
-    /// first — no market wrapper. **PRO**.
+    /// first — no market wrapper. **ULTRA**.
     ///
     /// Throws ``LiveTennisApiError/notFound(_:)`` when the match has no
     /// mapped market. There is no offset here: `meta.hasMore` means the
@@ -374,7 +374,7 @@ public final class LiveTennisApiClient: @unchecked Sendable {
 
     // MARK: - Bulk history packages
 
-    /// Pre-built monthly bulk packages, newest period first. **PRO** (or a
+    /// Pre-built monthly bulk packages, newest period first. **ULTRA** (or a
     /// package subscription); `kind: .rankings` and `kind: .rally` need
     /// **ULTRA**, while `kind: .archive` rides the tape entitlement.
     ///
@@ -392,7 +392,7 @@ public final class LiveTennisApiClient: @unchecked Sendable {
     }
 
     /// One package's JSON manifest — file names, sizes and sha256
-    /// checksums. **PRO** (or a package subscription); `kind: .rankings` and
+    /// checksums. **ULTRA** (or a package subscription); `kind: .rankings` and
     /// `kind: .rally` need **ULTRA**, while `kind: .archive` rides the tape
     /// entitlement.
     ///
@@ -422,9 +422,9 @@ public final class LiveTennisApiClient: @unchecked Sendable {
 
     // MARK: - Rankings
 
-    /// Point-in-time rankings, in two modes. WITHOUT `players` (**PRO**):
+    /// Point-in-time rankings, in two modes, both **ULTRA**. WITHOUT `players`:
     /// the FULL published table in rank order for exactly one system, the
-    /// newest week at or before `asOf`. WITH `players` (**ULTRA**): the
+    /// newest week at or before `asOf`. WITH `players`: the
     /// newest record per system effective ON OR BEFORE `asOf` for each
     /// requested player — never one dated after it.
     ///
@@ -735,7 +735,7 @@ public final class LiveTennisApiClient: @unchecked Sendable {
 
             guard (200..<300).contains(status) else {
                 throw LiveTennisApiError.forStatus(
-                    status, path: path, query: query, url: url.absoluteString,
+                    status, path: path, url: url.absoluteString,
                     rateLimit: rateLimit, body: data)
             }
 
